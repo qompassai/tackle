@@ -11,3 +11,7 @@ Protocol — read tools in the U1 core, write tools in the U2 core.
 
 The binary is named `tackle`. Published on the MCP Registry as
 `ai.qompass/tackle`.
+
+## License
+
+This repository is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
