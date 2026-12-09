@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "tackle"
+abstract: "Tackle - live game-editor broker as an MCP stdio server (U1 read core, U2 write core)"
+authors:
+  - name: "Qompass AI"
+version: 0.4.1
+date-released: 2026-12-08
+repository-code: "https://github.com/Qompass/tackle"
+license: Apache-2.0
