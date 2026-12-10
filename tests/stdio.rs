@@ -169,6 +169,9 @@ fn ok_identity_and_exactly_six_read_only_tools() {
 
 #[test]
 fn ok_resources_list_five_read_only_mirrors() {
+    // The five U1 editor mirrors, unchanged — plus, since the MCP
+    // Apps lane, the one `ui://` scene view (tests/apps.rs proves
+    // its shape; here the mirrors' own shape is what is pinned).
     let state = tempfile::tempdir().expect("temp");
     let output = finish(
         spawn(state.path(), free_port()),
@@ -178,7 +181,16 @@ fn ok_resources_list_five_read_only_mirrors() {
         .as_array()
         .expect("resources")
         .clone();
-    let mut uris: Vec<&str> = resources
+    let mirrors: Vec<&Value> = resources
+        .iter()
+        .filter(|resource| {
+            resource["uri"]
+                .as_str()
+                .expect("uri")
+                .starts_with("tackle://")
+        })
+        .collect();
+    let mut uris: Vec<&str> = mirrors
         .iter()
         .map(|resource| resource["uri"].as_str().expect("uri"))
         .collect();
@@ -194,10 +206,17 @@ fn ok_resources_list_five_read_only_mirrors() {
         ]
     );
     assert!(
-        resources
+        mirrors
             .iter()
             .all(|resource| resource["mimeType"] == "application/json")
     );
+    let ui: Vec<&Value> = resources
+        .iter()
+        .filter(|resource| resource["uri"].as_str().expect("uri").starts_with("ui://"))
+        .collect();
+    assert_eq!(ui.len(), 1, "exactly one Apps surface");
+    assert_eq!(ui[0]["uri"], "ui://tackle/scene-view");
+    assert_eq!(ui[0]["mimeType"], "text/html;profile=mcp-app");
 }
 
 #[test]

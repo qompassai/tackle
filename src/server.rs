@@ -20,14 +20,15 @@ use std::borrow::Cow;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode, ErrorData,
-    Implementation, InitializeResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, Tool, ToolAnnotations,
+    ExtensionCapabilities, Implementation, InitializeResult, ListResourcesResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
+use crate::app;
 use crate::bridge::Bridge;
 use crate::log;
 
@@ -61,7 +62,15 @@ fn build_tools() -> Vec<Tool> {
                 .unwrap_or_default()
                 .to_string();
             let schema = definition.get("inputSchema")?.as_object()?.clone();
-            let mut tool = Tool::new(name, description, schema);
+            let mut tool = Tool::new(name.clone(), description, schema);
+            if name == "tackle_scene_hierarchy" {
+                // The Apps link (SEP-1865): hosts read
+                // `_meta.ui.resourceUri` from the tool DEFINITION
+                // to prefetch and render the scene view. This is
+                // the whole tool-side change; the tool's results
+                // are untouched (structural degradation).
+                tool.meta = Some(app::tool_ui_meta());
+            }
             if let Some(annotations) = definition.get("annotations") {
                 let text = |key: &str| {
                     annotations
@@ -241,6 +250,35 @@ impl TackleServer {
         }
     }
 
+    /// The Apps scene view's snapshot: the four backing reads,
+    /// taken live at resource-read time. The bound is deliberate:
+    /// exactly four bridge commands, each under the bridge's own
+    /// call deadline, and no other editor traffic. With no editor
+    /// connected the snapshot is the live (empty) state —
+    /// `editorConnected: false` and each section carries the
+    /// bridge's error string, exactly as the backing tools report
+    /// it as text.
+    async fn view_snapshot(&self) -> Value {
+        let mut snapshot = Map::new();
+        snapshot.insert(
+            "editorConnected".to_string(),
+            Value::Bool(self.bridge.connected()),
+        );
+        for (key, command) in [
+            ("hierarchy", "scene_hierarchy"),
+            ("editorState", "editor_state"),
+            ("projectInfo", "project_info"),
+            ("console", "console"),
+        ] {
+            let value = match self.bridge.call(command).await {
+                Ok(payload) => payload,
+                Err(error) => json!({"error": error.to_string()}),
+            };
+            snapshot.insert(key.to_string(), value);
+        }
+        Value::Object(snapshot)
+    }
+
     /// Dispatch one read tool by name. Returns `None` when the name
     /// is not a read tool (the caller tries the write surface next).
     async fn dispatch_read(
@@ -296,10 +334,16 @@ impl ServerHandler for TackleServer {
     fn get_info(&self) -> InitializeResult {
         let mut info = InitializeResult::default();
         info.protocol_version = ProtocolVersion::V_2026_07_28;
-        info.capabilities = ServerCapabilities::builder()
+        let mut capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
             .build();
+        // MCP Apps (SEP-1865): advertise the ui extension with
+        // exactly the MIME types this server can serve as Apps.
+        let mut extensions = ExtensionCapabilities::new();
+        extensions.insert(app::UI_EXTENSION_ID.to_string(), app::extension_settings());
+        capabilities.extensions = Some(extensions);
+        info.capabilities = capabilities;
         info.server_info =
             Implementation::new("tackle", env!("CARGO_PKG_VERSION")).with_title("Tackle");
         info.instructions = Some(
@@ -350,7 +394,7 @@ impl ServerHandler for TackleServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let resources = RESOURCES
+        let mut resources: Vec<Resource> = RESOURCES
             .iter()
             .map(|resource| {
                 Resource::new(resource.uri, resource.name)
@@ -358,6 +402,9 @@ impl ServerHandler for TackleServer {
                     .with_mime_type("application/json")
             })
             .collect();
+        // The one Apps surface, listed alongside the editor
+        // resources (enumerability is part of the pattern).
+        resources.push(app::view_resource());
         Ok(ListResourcesResult {
             resources,
             ..Default::default()
@@ -369,6 +416,20 @@ impl ServerHandler for TackleServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
+        if request.uri == app::VIEW_URI {
+            // Rendered at read time from a fresh snapshot of the
+            // connected editor (see `view_snapshot` for the bound).
+            let snapshot = self.view_snapshot().await;
+            let html = app::render_view(&snapshot);
+            return Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
+                vec![ResourceContents::TextResourceContents {
+                    uri: app::VIEW_URI.to_string(),
+                    mime_type: Some(app::APP_MIME_TYPE.to_string()),
+                    text: html,
+                    meta: Some(app::resource_ui_meta()),
+                }],
+            )));
+        }
         let Some(resource) = RESOURCES.iter().find(|r| r.uri == request.uri) else {
             return Err(ErrorData::resource_not_found(
                 format!("unknown resource `{}`", request.uri),

@@ -156,6 +156,17 @@ fn ok_tools_list_is_byte_identical_to_the_u1_baseline() {
         .iter()
         .find(|line| line.contains("\"id\":2"))
         .expect("tools/list response line");
+    // Apps amendment (SEP-1865): the tackle_scene_hierarchy
+    // DEFINITION carries exactly one addition over U1 — the
+    // `_meta.ui.resourceUri` link to the scene view. Pin that
+    // fragment verbatim, remove it, and the U1 byte-pin below
+    // then runs on the line exactly as before.
+    let apps_link = r#","_meta":{"ui":{"resourceUri":"ui://tackle/scene-view"}}"#;
+    assert!(
+        line.contains(apps_link),
+        "scene_hierarchy must carry the Apps link: {line}"
+    );
+    let line = &line.replace(apps_link, "");
     // The fixture's per-entry byte spans, cut from the fixture text
     // itself (re-serializing a parsed Value would reorder keys).
     let fixture = include_str!("fixtures/tools-list-u1.json").trim();
@@ -242,16 +253,34 @@ fn ok_resources_list_is_byte_identical_to_the_u1_baseline() {
         .find(|line| line.contains("\"id\":2"))
         .expect("resources/list response line");
     let baseline = include_str!("fixtures/resources-list-u1.json").trim();
-    assert!(
-        line.contains(baseline),
-        "resources/list drifted from U1:\n{line}"
-    );
+    // Apps amendment (SEP-1865): the served list is the U1 five
+    // plus the one ui:// scene view, appended last. Every U1
+    // entry span must still appear byte-identically (spans cut
+    // from the fixture text, as in the tools/list gate above).
+    for entry_bytes in split_top_level_objects(baseline) {
+        assert!(
+            line.contains(entry_bytes),
+            "resources/list drifted from U1: {entry_bytes}\n{line}"
+        );
+    }
     let frames: Vec<Value> = lines
         .iter()
         .map(|line| serde_json::from_str(line).expect("json"))
         .collect();
     let expected: Value = serde_json::from_str(baseline).expect("fixture parses");
-    assert_eq!(by_id(&frames, 2)["result"]["resources"], expected);
+    let served = by_id(&frames, 2)["result"]["resources"]
+        .as_array()
+        .expect("resources")
+        .clone();
+    assert_eq!(served.len(), expected.as_array().expect("array").len() + 1);
+    assert_eq!(
+        Value::Array(served[..served.len() - 1].to_vec()),
+        expected,
+        "the U1 five lead the list, unchanged and in order"
+    );
+    let view = &served[served.len() - 1];
+    assert_eq!(view["uri"], "ui://tackle/scene-view");
+    assert_eq!(view["mimeType"], "text/html;profile=mcp-app");
 }
 
 #[test]
