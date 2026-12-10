@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 — 2026-12-09
+
+- MCP Apps surface (SEP-1865, fleet rollout Tranche 6): the server advertises the `io.modelcontextprotocol/ui` extension (`mimeTypes: ["text/html;profile=mcp-app"]`) and serves one App resource, `ui://tackle/scene-view` — the connected Unity Editor's scene hierarchy, editor state, project info and console rendered as a single self-contained HTML page from a live snapshot taken at read time (CSP: no external origins, no host permissions). `tackle_scene_hierarchy`'s tool definition carries the `_meta.ui.resourceUri` link; every tool's text result is byte-identical with or without the extension (proven by the two-session protocol proof in tests/apps.rs). Additive only: no existing tool, resource or result changed shape. The era guard now shape-validates `resources/read` (a missing or non-string `uri` is refused at the guard with −32602, `resources/read requires a uri`), per the gunsmith pilot's guard pattern.
+
 ## 0.4.1 — 2026-11-27
 
 - crates.io README fix: the 0.4.0 publish's registry metadata carried the README filename instead of its content, so crates.io rendered the literal text "README.md" and the MCP Registry ownership check could not find the `mcp-name:` marker. This patch re-publishes with the README content carried correctly. No code or tool-surface change.

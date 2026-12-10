@@ -14,8 +14,10 @@
 //!   never executed.
 //! - Requests outside tackle's surface are answered −32601 here.
 //! - Supported requests are normalized (missing `params` becomes
-//!   `{}`; the tools/call and resources/read shapes are completed)
-//!   and forwarded to the SDK over an in-process duplex.
+//!   `{}`; the tools/call shape is completed) and forwarded to the
+//!   SDK over an in-process duplex. `resources/read` is
+//!   shape-validated here instead: a missing or non-string `uri`
+//!   is refused at the guard with −32602.
 //!
 //! The shape follows the fleet template proven in theodolite's and
 //! ache's guards. tackle's pre-standardization baseline was rmcp
@@ -42,6 +44,7 @@ pub const MODERN_VERSION: &str = "2026-07-28";
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
 const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
 const UNSUPPORTED_PROTOCOL_VERSION: i32 = -32022;
 
 /// Stdout shared by the guard (its own error frames) and the pump
@@ -173,7 +176,17 @@ fn classify(line: &[u8]) -> Action {
             Action::Forward(normalize_params(value))
         }
         "tools/call" => Action::Forward(normalize_call(value)),
-        "resources/read" => Action::Forward(normalize_read(value)),
+        "resources/read" => match validate_read(&value) {
+            // Shape-validated at the guard, the way tools/call's
+            // name is: a missing or non-string `uri` is refused
+            // here with the baseline -32602; a well-shaped read is
+            // forwarded to the handler, which owns the unknown-URI
+            // refusal. (The Apps enabling fix, per the gunsmith
+            // pilot's guard: resources methods must reach the SDK,
+            // and a URI-less read must not.)
+            Ok(()) => Action::Forward(normalize_params(value)),
+            Err(message) => Action::Respond(error_frame(id, INVALID_PARAMS, message)),
+        },
         other => Action::Respond(error_frame(
             id,
             METHOD_NOT_FOUND,
@@ -231,18 +244,14 @@ fn normalize_call(mut value: Value) -> Value {
     value
 }
 
-/// Complete a `resources/read` frame: a missing or non-string `uri`
-/// becomes the empty string the handler's own validation then
-/// judges (unknown resource).
-fn normalize_read(mut value: Value) -> Value {
-    let params = params_map(&mut value);
-    match params.get("uri") {
-        Some(u) if u.is_string() => {}
-        _ => {
-            params.insert("uri".to_string(), Value::String(String::new()));
-        }
+/// Validate a `resources/read` frame's shape: `params.uri` must
+/// be present and a string. Anything else is the guard's own
+/// typed refusal, answered before the frame reaches the SDK.
+fn validate_read(value: &Value) -> Result<(), &'static str> {
+    match value.get("params").and_then(|p| p.get("uri")) {
+        Some(Value::String(_)) => Ok(()),
+        _ => Err("resources/read requires a uri"),
     }
-    value
 }
 
 async fn write_frame(stdout: &SharedStdout, frame: &Value) {
@@ -458,6 +467,24 @@ mod tests {
     }
 
     #[test]
+    fn adv_read_without_uri_is_refused_at_the_guard() {
+        for frame in [
+            "{\"id\":8,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\"}",
+            "{\"id\":8,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{}}",
+            "{\"id\":8,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{\"uri\":7}}",
+        ] {
+            match classify_str(frame) {
+                Action::Respond(f) => {
+                    assert_eq!(f["id"], 8);
+                    assert_eq!(f["error"]["code"], INVALID_PARAMS);
+                    assert_eq!(f["error"]["message"], "resources/read requires a uri");
+                }
+                other => panic!("expected respond, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn adv_unknown_methods_are_refused_by_name() {
         match classify_str("{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"prompts/list\"}") {
             Action::Respond(f) => {
@@ -477,8 +504,10 @@ mod tests {
             Action::Forward(f) => assert_eq!(f["params"], json!({})),
             other => panic!("expected forward, got {other:?}"),
         }
-        match classify_str("{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\"}") {
-            Action::Forward(f) => assert_eq!(f["params"]["uri"], ""),
+        match classify_str(
+            "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{\"uri\":\"tackle://editor/state\"}}",
+        ) {
+            Action::Forward(f) => assert_eq!(f["params"]["uri"], "tackle://editor/state"),
             other => panic!("expected forward, got {other:?}"),
         }
         match classify_str(
