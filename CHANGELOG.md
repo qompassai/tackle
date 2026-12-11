@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+
+- Fleet shape cure (2026-12-11): agent card invocation now names the installed member `/opt/tackle/bin/tackle` (was `~/.local/bin/tackle`); fleet `rust-toolchain.toml` pin added (nightly-2026-10-30). No code change.
 
 ## 0.5.0 — 2026-12-09
 
