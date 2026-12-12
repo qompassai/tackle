@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tackle": {
+      "command": "/opt/tackle/bin/tackle",
+      "args": []
+    }
+  }
+}
