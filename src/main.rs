@@ -10,7 +10,7 @@
 //! error. The bridge's sessions, tools, and on-disk behavior are
 //! unchanged from U1.
 //!
-//! Startup (unchanged): fail-closed environment config, bind the
+//! Startup (unchanged): fail-closed argument/environment config, bind the
 //! loopback bridge listener, publish the per-run capability token
 //! file (only after the bind, so the file never names a port we do
 //! not hold), accept one authenticated editor session, then serve.
@@ -37,11 +37,14 @@ const DUPLEX_BUFFER_BYTES: usize = 1024 * 1024;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Fail closed: no config, no listener, no capability file, no service.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let port_arg = config::port_arg(&args)?;
     let port = std::env::var(config::PORT_ENV).ok();
     let state_dir = std::env::var(config::STATE_DIR_ENV).ok();
     let xdg_state_home = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
     let config = config::resolve(Environment {
+        port_arg,
         port: port.as_deref(),
         state_dir: state_dir.as_deref(),
         xdg_state_home: xdg_state_home.as_deref(),
