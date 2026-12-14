@@ -6,6 +6,11 @@
 //!   wrong path, any `Origin` header (browser pages must never reach this
 //!   socket), or a non-WebSocket request is refused at the HTTP upgrade and
 //!   logged. There is no unauthenticated mode.
+//! - Bind: the requested port is tried first; if it is already in use an
+//!   ephemeral port is bound instead and the substitution is reported
+//!   in the bind result. The capability file published after the bind
+//!   names the port actually held, and the editor finds the bridge
+//!   through that file, never through a fixed port.
 //! - One session at a time. A newly authenticated editor replaces the old
 //!   session (domain reloads reconnect before the old socket is reaped);
 //!   a generation number keeps the stale task from clearing the new slot.
@@ -100,6 +105,19 @@ struct Reply {
     error: Option<String>,
 }
 
+/// A bound bridge listener and the port it actually holds.
+#[derive(Debug)]
+pub struct BoundListener {
+    /// The bound listener, ready for [`Bridge::spawn_listener`].
+    pub listener: TcpListener,
+    /// The port actually bound: the requested port, or an ephemeral
+    /// port when the requested one was already in use.
+    pub port: u16,
+    /// True when `port` is an ephemeral fallback because the requested
+    /// port was already in use.
+    pub fell_back: bool,
+}
+
 impl Bridge {
     pub fn new(token: Token) -> Bridge {
         Bridge {
@@ -111,9 +129,34 @@ impl Bridge {
         }
     }
 
-    /// Bind the loopback listener. Never binds a non-loopback address.
-    pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
-        TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await
+    /// Bind the loopback listener for `port`. Never binds a non-loopback
+    /// address.
+    ///
+    /// The requested port is tried first. If it is already in use —
+    /// another tackle process is the usual reason — an ephemeral port
+    /// is bound instead and the result reports the substitution via
+    /// [`BoundListener::fell_back`], so a second concurrent process
+    /// still starts and publishes the port it actually holds. Any
+    /// other bind error is returned unchanged.
+    pub async fn bind(port: u16) -> std::io::Result<BoundListener> {
+        let listener = match TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await {
+            Ok(listener) => {
+                return Ok(BoundListener {
+                    port: listener.local_addr()?.port(),
+                    listener,
+                    fell_back: false,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(BoundListener {
+            port: listener.local_addr()?.port(),
+            listener,
+            fell_back: true,
+        })
     }
 
     /// Accept connections until the runtime ends. The returned task owns

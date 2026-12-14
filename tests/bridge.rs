@@ -301,3 +301,28 @@ async fn ok_call_without_args_keeps_the_u0_frame_shape() {
     .await;
     assert_eq!(call.await.expect("join"), Ok(json!(1)));
 }
+
+#[tokio::test]
+async fn ok_bind_reports_the_requested_port_when_free() {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
+    let port = probe.local_addr().expect("probe address").port();
+    drop(probe);
+    let bound = Bridge::bind(port).await.expect("bind");
+    assert!(!bound.fell_back);
+    assert_eq!(bound.port, port);
+    assert_eq!(bound.listener.local_addr().expect("address").port(), port);
+}
+
+#[tokio::test]
+async fn adv_bind_falls_back_to_ephemeral_when_the_port_is_in_use() {
+    let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("holder bind");
+    let taken = holder.local_addr().expect("holder address").port();
+    let bound = Bridge::bind(taken).await.expect("fallback bind");
+    assert!(bound.fell_back);
+    assert_ne!(bound.port, taken);
+    assert_eq!(
+        bound.listener.local_addr().expect("address").port(),
+        bound.port
+    );
+    drop(holder);
+}

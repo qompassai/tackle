@@ -11,9 +11,11 @@
 //! unchanged from U1.
 //!
 //! Startup (unchanged): fail-closed argument/environment config, bind the
-//! loopback bridge listener, publish the per-run capability token
-//! file (only after the bind, so the file never names a port we do
-//! not hold), accept one authenticated editor session, then serve.
+//! loopback bridge listener (the configured port, or an ephemeral
+//! fallback when it is already in use), publish the per-run
+//! capability token file (only after the bind, so the file names
+//! the port we actually hold), accept one authenticated editor
+//! session, then serve.
 
 #![forbid(unsafe_code)]
 
@@ -51,19 +53,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         home: home.as_deref(),
     })?;
     let token = Token::generate()?;
-    let listener = Bridge::bind(config.port)
+    let bound = Bridge::bind(config.port)
         .await
         .map_err(|error| format!("cannot bind 127.0.0.1:{}: {error}", config.port))?;
+    if bound.fell_back {
+        log(format!(
+            "127.0.0.1:{} is already in use; bound ephemeral port {} instead",
+            config.port, bound.port
+        ));
+    }
     // Publish only after binding, so the file never names a port we lack.
-    let file = capability::publish(&config.state_dir, config.port, &token)?;
+    let file = capability::publish(&config.state_dir, bound.port, &token)?;
     log(format!(
         "v{} listening on 127.0.0.1:{}; capability file {}",
         env!("CARGO_PKG_VERSION"),
-        config.port,
+        bound.port,
         file.display()
     ));
     let bridge = Bridge::new(token);
-    let _listener_task = bridge.spawn_listener(listener);
+    let _listener_task = bridge.spawn_listener(bound.listener);
     serve(bridge).await?;
     Ok(())
 }

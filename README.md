@@ -15,10 +15,19 @@ The binary is named `tackle`. Published on the MCP Registry as
 ## Running more than one session
 
 Every tackle process binds its editor bridge on one loopback port.
-The first process on a machine takes the default, 9770; a second
-concurrent process (a second agent session, a second editor) must
-take its own port, or it fails to start with
-`cannot bind 127.0.0.1:9770: Address already in use`.
+The configured port (9770 by default) is tried first; when it is
+already in use — a second agent session is the usual reason — the
+process binds an ephemeral port instead and logs the substitution
+(`127.0.0.1:9770 is already in use; bound ephemeral port N instead`),
+so concurrent sessions all stay up. The port a process actually
+bound is published in its capability file
+(`<state dir>/capability/editor.json`), which is how the editor
+side finds it: the editor follows the file, not a fixed port.
+
+Processes that share a state directory share that file, so an
+editor attaches to the most recently started process. Give each
+process its own `TACKLE_STATE_DIR` when two editors must stay
+attached to two different processes at once.
 
 Set the port per process, either way:
 
@@ -28,10 +37,9 @@ Set the port per process, either way:
 
 The port must be unprivileged (1024 or above). An invalid value —
 or any unrecognized argument — stops startup with an error naming
-the offending value; nothing falls back silently. The port a
-process actually bound is published in its capability file
-(`<state dir>/capability/editor.json`), which is how the editor
-side finds it.
+the offending value; configuration never falls back silently (the
+in-use fallback above is a bind behaviour, not a config one, and
+it is always logged).
 
 ## License
 

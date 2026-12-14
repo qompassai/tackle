@@ -23,10 +23,10 @@ pub fn token() -> Token {
 
 /// A bridge listening on an ephemeral loopback port.
 pub async fn start() -> (Bridge, SocketAddr) {
-    let listener = Bridge::bind(0).await.expect("bind");
-    let address = listener.local_addr().expect("address");
+    let bound = Bridge::bind(0).await.expect("bind");
+    let address = bound.listener.local_addr().expect("address");
     let bridge = Bridge::new(token());
-    bridge.spawn_listener(listener);
+    bridge.spawn_listener(bound.listener);
     (bridge, address)
 }
 

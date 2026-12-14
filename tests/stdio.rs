@@ -369,16 +369,32 @@ fn adv_wrong_token_refused_and_logged_without_leaking() {
 }
 
 #[test]
-fn adv_port_in_use_refuses_to_start_and_publishes_nothing() {
+fn adv_port_in_use_falls_back_and_publishes_the_fallback_port() {
     let state = tempfile::tempdir().expect("temp");
     let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = holder.local_addr().expect("address").port();
     let output = finish(spawn(state.path(), port), &[discover(1)]);
-    assert!(!output.status.success());
-    assert!(
-        output.stdout.is_empty(),
-        "no MCP traffic when the port is taken"
+    assert!(output.status.success());
+    // The MCP surface survives the collision.
+    let result = &by_id(&output, 1)["result"];
+    assert_eq!(
+        result["supportedVersions"],
+        serde_json::json!(["2026-07-28"])
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot bind"));
-    assert!(!state.path().join("capability/editor.json").exists());
+    // The capability file names the ephemeral port actually held,
+    // never the taken one.
+    let published: Value = serde_json::from_str(
+        &std::fs::read_to_string(state.path().join("capability/editor.json"))
+            .expect("capability file"),
+    )
+    .expect("json");
+    let published_port = published["port"].as_u64().expect("published port");
+    assert_ne!(published_port, u64::from(port));
+    // The fallback is loud, not silent.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already in use"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("listening on 127.0.0.1:{published_port}")),
+        "{stderr}"
+    );
 }
