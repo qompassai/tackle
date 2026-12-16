@@ -44,11 +44,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = std::env::var(config::PORT_ENV).ok();
     let state_dir = std::env::var(config::STATE_DIR_ENV).ok();
     let xdg_state_home = std::env::var("XDG_STATE_HOME").ok();
+    let xdg_config_home = std::env::var("XDG_CONFIG_HOME").ok();
     let home = std::env::var("HOME").ok();
+    // The XDG config file sits under the argument/environment in
+    // precedence; a missing file is the empty config, never an error.
+    let file = match config::config_file_path(xdg_config_home.as_deref(), home.as_deref()) {
+        Some(path) => config::load_file(&path)?,
+        None => config::FileConfig::default(),
+    };
     let config = config::resolve(Environment {
         port_arg,
         port: port.as_deref(),
+        file_port: file.port,
         state_dir: state_dir.as_deref(),
+        file_state_dir: file.state_dir.as_deref(),
         xdg_state_home: xdg_state_home.as_deref(),
         home: home.as_deref(),
     })?;
